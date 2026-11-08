@@ -39,13 +39,6 @@ class TestOrganizer < Minitest::Test
 
     output, errors, status = run_organizer
 
-    puts "OUTPUT: #{output}"
-    puts "ERRORS: #{errors}"
-    puts "EXIT STATUS: #{status.exitstatus}"
-
-    puts "Folder: #{@folder}"
-    puts "Files: #{Dir.glob(File.join(@folder, '**', '*'))}"
-
     assert status.success?, errors
     assert File.exist?(
       File.join(@folder, "Documents", "report.pdf")

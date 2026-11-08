@@ -1,5 +1,5 @@
 require "json"
-require "FileUtils"
+require "fileutils"
 
 folder = ARGV.find { |arg| !["--dry-run", "--apply"].include?(arg)}
 dry_run = ARGV.include?("--dry-run")
@@ -34,6 +34,8 @@ end
 
 root = File.expand_path(folder)
 seen = {}
+
+had_error = false
 
 history.reverse_each do |entry|
   unless entry.is_a?(Hash) &&
@@ -73,7 +75,7 @@ history.reverse_each do |entry|
     next
   end
 
-  if File.exist?(source)
+  if File.exist?(source) || File.symlink?(source)
     puts "SKIPPED: Original location occupied: #{source}"
     next
   end
@@ -86,13 +88,18 @@ history.reverse_each do |entry|
       next
     end
 
-    resolved_root = File.realpath(root)
-    resolved_parent = File.realpath(parent)
+    begin
+      resolved_root = File.realpath(root)
+      resolved_parent = File.realpath(parent)
+      resolved_destination = File.realpath(destination)
+    rescue SystemCallError => e 
+      puts "SKIPPED: Cannot resolve file path #{e.message}"
+      next
+    end
+
 
     safe_parent = resolved_parent == resolved_root ||
       resolved_parent.start_with?(resolved_root + File::SEPARATOR)
-
-    resolved_destination = File.realpath(destination)
 
     safe_destination = resolved_destination.start_with?(
       resolved_root  + File::SEPARATOR
@@ -102,9 +109,6 @@ history.reverse_each do |entry|
       puts "SKIPPED: Unsafe file path"
       next
     end
-
-    puts "Safe destination: #{safe_destination}"
-    puts "Safe parent directory: #{safe_parent}"
 
     if Dir.exist? (parent)
       puts "Parent directory exist"
@@ -117,10 +121,26 @@ history.reverse_each do |entry|
       next
     end
 
-    FileUtils.mv(destination, source)
-    puts "RESTORED: #{source}"
+  begin 
+    File.link(destination, source)
+
+    begin
+      File.unlink(destination)
+      puts "RESTORED: #{source}"
+    rescue SystemCallError => e 
+      had_error = true
+      puts "PARTIAL: Restore incomplete #{source}"
+      warn "Reason: #{e.message}"
+    end
+  rescue SystemCallError => e
+    had_error = true
+    puts "FAILED: Could not restore #{source}"
+    warn "Reason: #{e.message}"
+  end
 
   else
     puts "WOULD RESTORE: #{source}"
   end
 end
+
+exit 1 if had_error

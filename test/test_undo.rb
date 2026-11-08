@@ -15,8 +15,18 @@ class TestUndo < Minitest::Test
     FileUtils.remove_entry(@folder) if  @folder && Dir.exist?(@folder)
   end
 
-  def run_undo(apply: false)
-    args = [RbConfig.ruby, @script, @folder]
+  def run_undo(apply: false, fail_move: false, fail_unlink: false)
+    args = [RbConfig.ruby]
+
+    if fail_move
+      args += ["-r", File.expand_path("support/fail_move.rb", __dir__)]
+    end
+
+    if fail_unlink
+      args += ["-r", File.expand_path("support/fail_unlink.rb", __dir__)]
+    end
+
+    args += [@script, @folder]
     args << "--apply" if apply
 
     Open3.capture3(*args)
@@ -119,10 +129,6 @@ class TestUndo < Minitest::Test
 
     assert status.success?, errors
     assert_includes output, "SKIPPED: Original parent directory missing"
-
-    puts "Source exist: #{File.exist?(source)}"
-    puts "Destincation exist: #{File.exist?(destination)}"
-    puts "Destination path: #{destination}"
     
     assert File.exist?(destination)
     refute File.exist?(source)
@@ -167,4 +173,214 @@ class TestUndo < Minitest::Test
     assert File.exist?(destination)
     refute File.exist?(source)
   end
+
+  def test_path_traversal_is_skipped
+    source = File.join(@folder, "..", "#{File.basename(@folder)}-outside.pdf" )
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    FileUtils.mkdir_p(File.dirname(destination))
+    File.write(destination, "test")
+
+    save_history([{
+      "source" => source,
+      "destination" => destination
+    }])
+
+    output, errors, status = run_undo(apply: true)
+
+    assert status.success?, errors
+    assert_includes output, "SKIPPED: Path outside selected folder"
+    assert File.exist?(destination)
+    refute File.exist?(source)
+  end
+
+  def test_symlink_destination_is_skipped
+    source = File.join(@folder, "report.pdf")
+    target = File.join(@folder, "Documents", "real.pdf")
+    destination = File.join(@folder, "Documents", "linked.pdf")
+
+    FileUtils.mkdir_p(File.dirname(target))
+    File.write(target, "original content")
+
+    begin
+      File.symlink(target, destination)
+    rescue Errno::EACCES, Errno::EPERM, NotImplementedError
+      skip "Symlink creation not permitted"
+    end
+
+    save_history([{
+      "source" => source,
+      "destination" => destination
+    }])
+    
+    output, errors, status = run_undo(apply: true)
+
+    assert status.success?, errors
+    assert_includes output, "SKIPPED: Unsupported file path"
+    assert File.exist?(target)
+    assert File.symlink?(destination)
+    refute File.exist?(source) 
+  end
+
+  def test_directionary_destination_is_skipped
+    source = File.join(@folder, "report.pdf")
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    FileUtils.mkdir_p(destination)
+
+    save_history([{
+      "source" => source,
+      "destination" => destination
+    }])
+
+    output, errors, status = run_undo(apply: true)
+
+    assert status.success?, errors
+    assert_includes output, "SKIPPED: Unsupported file path"
+    assert Dir.exist?(destination)
+    refute File.exist?(source)
+  end
+
+  def test_failed_move_preserves_file
+    source = File.join(@folder, "report.pdf")
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    FileUtils.mkdir_p(File.dirname(destination))
+    File.write(destination, "important data")
+
+    save_history([{
+      "source" => source,
+      "destination" => destination
+    }])
+
+    output, errors, status = run_undo(apply: true, fail_move: true)
+
+    assert_equal 1, status.exitstatus
+
+    assert_includes output, "FAILED: Could not restore"
+    assert_includes errors, "Permission denied"
+    assert File.exist?(destination)
+    refute File.exist?(source)
+  end
+
+
+  def test_multiple_failed_moves
+    files = ["first.pdf", "second.pdf"]
+
+    entries = files.map do |name|
+      source = File.join(@folder, name)
+      destination = File.join(@folder, "documents", name)
+
+      FileUtils.mkdir_p(File.dirname(destination))
+      File.write(destination, "test")
+
+      {"source" => source, "destination" => destination}
+    end
+
+    save_history(entries)
+
+    output, errors, status = run_undo(apply: true, fail_move: true)
+
+    assert_equal 1, status.exitstatus
+
+    assert_equal 2, output.scan("FAILED: Could not restore").length
+    assert_equal 2, errors.scan("Reason: Permission denied").length
+ 
+    files.each do |name|
+      assert File.exist?(File.join(@folder, "Documents", name))
+      refute File.exist?(File.join(@folder, name))
+    end
+  end
+
+  def test_symlinked_parent_is_skipped
+    outside = Dir.mktmpdir("undo-outside-")
+    linked = File.join(@folder, "Linked")
+
+    begin
+      File.symlink(outside, linked)
+    rescue Errno::EACCES, Errno::EPERM, NotImplementedError
+      skip "Directory symlink not  permitted"
+    end
+
+    source = File.join(linked, "report.pdf")
+    destination = File.join(@folder, "Documents", "report.pdf")
+    FileUtils.mkdir_p(File.dirname(destination))
+    File.write(destination, "test")
+
+    save_history([{
+      "source" => source,
+      "destination" => destination
+    }])
+    
+    output, errors, status = run_undo(apply: true)
+
+    assert status.success?, errors
+    assert_includes output, "SKIPPED: Unsafe file path"
+    assert File.exist?(destination)
+    refute File.exist?(source)
+  ensure
+    FileUtils.remove_entry(outside) if outside && Dir.exist?(outside)
+  end
+
+  def test_broken_symlink_source_is_skipped
+    source = File.join(@folder, "report.pdf")
+    target = File.join(@folder, "missing.pdf")
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    FileUtils.mkdir_p(File.dirname(destination))
+    File.write(destination, "important data")
+
+    begin
+      File.symlink(target, source)
+    rescue Errno::EACCES, Errno::EPERM, NotImplementedError
+      skip "Symlink creation  not permitted"
+    end
+
+    save_history([{
+      "source" => source,
+      "destination" =>destination
+    }])
+
+    output, errors, status = run_undo(apply: true)
+
+    assert status.success?, errors
+    assert_includes output, "SKIPPED: Original location occupied"
+    assert File.symlink?(source)
+    assert File.exist?(destination)
+  end
+
+  def test_unlink_failure_preserves_files
+    source = File.join(@folder, "report.pdf")
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    FileUtils.mkdir_p(File.dirname(destination))
+    File.write(destination, "important data")
+
+    save_history([{
+      "source" => source,
+      "destination" => destination
+    }])
+
+    output, errors, status = run_undo(apply: true, fail_unlink: true)
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "PARTIAL: Restore incomplete"
+    assert File.exist?(destination)
+    assert File.exist?(source)
+
+    assert_equal "important data", File.read(destination)
+    assert_equal "important data", File.read(source)
+
+    retry_output, retry_errors, retry_status = run_undo(apply: true)
+
+    assert retry_status.success?, retry_errors
+    assert_includes retry_output, "SKIPPED: Original location occupied"
+
+    assert File.exist?(source)
+    assert File.exist?(destination)
+
+    assert_equal "important data", File.read(source)
+    assert_equal "important data", File.read(destination)
+  end
+
 end
