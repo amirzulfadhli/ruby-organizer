@@ -129,7 +129,7 @@ class TestUndo < Minitest::Test
 
     assert status.success?, errors
     assert_includes output, "SKIPPED: Original parent directory missing"
-    
+
     assert File.exist?(destination)
     refute File.exist?(source)
   end
@@ -212,14 +212,14 @@ class TestUndo < Minitest::Test
       "source" => source,
       "destination" => destination
     }])
-    
+
     output, errors, status = run_undo(apply: true)
 
     assert status.success?, errors
     assert_includes output, "SKIPPED: Unsupported file path"
     assert File.exist?(target)
     assert File.symlink?(destination)
-    refute File.exist?(source) 
+    refute File.exist?(source)
   end
 
   def test_directionary_destination_is_skipped
@@ -285,7 +285,7 @@ class TestUndo < Minitest::Test
 
     assert_equal 2, output.scan("FAILED: Could not restore").length
     assert_equal 2, errors.scan("Reason: Permission denied").length
- 
+
     files.each do |name|
       assert File.exist?(File.join(@folder, "Documents", name))
       refute File.exist?(File.join(@folder, name))
@@ -311,7 +311,7 @@ class TestUndo < Minitest::Test
       "source" => source,
       "destination" => destination
     }])
-    
+
     output, errors, status = run_undo(apply: true)
 
     assert status.success?, errors
@@ -370,17 +370,149 @@ class TestUndo < Minitest::Test
 
     assert_equal "important data", File.read(destination)
     assert_equal "important data", File.read(source)
+    assert File.identical?(source, destination)
 
     retry_output, retry_errors, retry_status = run_undo(apply: true)
 
     assert retry_status.success?, retry_errors
-    assert_includes retry_output, "SKIPPED: Original location occupied"
+    assert_includes retry_output, "RECOVERED: Incomplete restoration"
 
     assert File.exist?(source)
-    assert File.exist?(destination)
+    refute File.exist?(destination)
 
+    assert_equal "important data", File.read(source)
+  end
+
+  def test_same_source_and_destination_is_skipped
+    path = File.join(@folder, "report.pdf")
+    File.write(path, "important data")
+
+    save_history ([{
+      "source" => path,
+      "destination" => path
+    }])
+
+    output, errors, status = run_undo(apply: true)
+
+    assert status.success?, errors
+    assert_includes output, "SKIPPED:"
+    assert File.exist?(path)
+    assert_equal "important data", File.read(path)
+  end
+
+  def test_case_variant_paths_are_skipped
+    source = File.join(@folder, "report.pdf")
+    destination = File.join(@folder, "REPORT.PDF")
+
+    File.write(source, "important data")
+
+    skip "Requires case-insensitive filesystem" unless File.identical?(source, destination)
+
+    save_history([{
+      "source" => source,
+      "destination" => destination
+    }])
+
+    output, errors, status = run_undo(apply: true)
+
+    assert status.success?, errors
+    assert_includes output, "SKIPPED:"
+    assert File.exist?(source)
+    assert_equal "important data", File.read(source)
+  end
+
+  def test_recovery_unlink_failure_preserves_files
+    source = File.join(@folder, "report.pdf")
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    FileUtils.mkdir_p(File.dirname(destination))
+    File.write(destination, "important data")
+
+    save_history([{
+      "source" => source,
+      "destination" => destination
+    }])
+
+    _, _, first_status = run_undo(apply: true, fail_unlink: true)
+    assert_equal 1, first_status.exitstatus
+
+    output, errors, status = run_undo(apply: true, fail_unlink: true)
+    assert_equal 1, status.exitstatus
+
+    assert_includes output, "FAILED: Could not complete recovery"
+    assert File.identical?(source, destination)
     assert_equal "important data", File.read(source)
     assert_equal "important data", File.read(destination)
   end
 
+  def test_invalid_history_aborts_before_restoration
+    source = File.join(@folder, "report.pdf")
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    FileUtils.mkdir_p(File.dirname(destination))
+    File.write(destination, "important data")
+
+    save_history([
+      {"source" => nil, "destination" => destination},
+      {"source" => source, "destination" => destination}
+    ])
+
+    output, errors, status = run_undo(apply: true)
+
+    assert_equal 1, status.exitstatus
+    refute File.exist?(source)
+    assert_equal "important data", File.read(destination)
+  end
+
+  def test_empty_source_path_is_rejected
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    FileUtils.mkdir_p(File.dirname(destination))
+    File.write(destination, "important data")
+
+    save_history([{
+      "source" => "",
+      "destination" => destination
+    }])
+
+    output, errors, status = run_undo(apply: true)
+
+    assert_equal 1, status.exitstatus
+    assert File.exist?(destination)
+    assert_equal "important data", File.read(destination)
+  end
+
+  def test_whitespace_only_source_path_is_rejected
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    FileUtils.mkdir_p(File.dirname(destination))
+    File.write(destination, "important data")
+
+    save_history([{
+      "source" => "     ",
+      "destination" => destination
+    }])
+
+    output, errors, status = run_undo(apply: true)
+
+    assert_equal 1, status.exitstatus
+    assert File.exist?(destination)
+    assert_equal "important data", File.read(destination)
+  end
+
+  def test_empty_destination_path_is_rejected
+    source = File.join(@folder, "report.pdf")
+    File.write(source, "important data")
+
+    save_history([{
+      "source" => source,
+      "destination" => ""
+    }])
+
+    output, errors, status = run_undo(apply: true)
+
+    assert_equal 1, status.exitstatus
+    assert File.exist?(source)
+    assert_equal "important data", File.read(source)
+  end
 end

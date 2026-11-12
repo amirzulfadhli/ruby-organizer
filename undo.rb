@@ -10,7 +10,7 @@ puts "Apply mode: #{apply}"
 
 if folder.nil? || !Dir.exist?(folder)
   warn "usage: ruby undo.rb <folder>"
-  exit 1 
+  exit 1
 end
 
 history_file = File.join(folder, ".ruby_history.json")
@@ -32,6 +32,19 @@ unless history.is_a?(Array)
   exit 1
 end
 
+valid_history = history.all? do |entry|
+  entry.is_a?(Hash) &&
+    entry["source"].is_a?(String) &&
+    !entry["source"].strip.empty? &&
+    entry["destination"].is_a?(String) &&
+    !entry["destination"].strip.empty?
+end
+
+unless valid_history
+  warn "History contains invalid entries"
+  exit 1
+end
+
 root = File.expand_path(folder)
 seen = {}
 
@@ -47,6 +60,11 @@ history.reverse_each do |entry|
 
   source = File.expand_path(entry["source"])
   destination = File.expand_path(entry["destination"])
+
+  if source == destination
+    puts "SKIPPED: Source and destination are identical"
+    next
+  end
 
   if File.basename(source) == ".ruby_history.json" ||
      File.basename(destination) == ".ruby_history.json"
@@ -75,7 +93,7 @@ history.reverse_each do |entry|
     next
   end
 
-  if File.exist?(source) || File.symlink?(source)
+  if !apply && (File.exist?(source) ||  File.symlink?(source))
     puts "SKIPPED: Original location occupied: #{source}"
     next
   end
@@ -92,7 +110,7 @@ history.reverse_each do |entry|
       resolved_root = File.realpath(root)
       resolved_parent = File.realpath(parent)
       resolved_destination = File.realpath(destination)
-    rescue SystemCallError => e 
+    rescue SystemCallError => e
       puts "SKIPPED: Cannot resolve file path #{e.message}"
       next
     end
@@ -104,11 +122,34 @@ history.reverse_each do |entry|
     safe_destination = resolved_destination.start_with?(
       resolved_root  + File::SEPARATOR
     )
-  
+
     unless safe_parent && safe_destination
       puts "SKIPPED: Unsafe file path"
       next
     end
+
+    if File.exist?(source) ||  File.symlink?(source)
+      if File.file?(source) &&
+         File.file?(destination) &&
+         !File.symlink?(source) &&
+         !File.symlink?(destination) &&
+         File.identical?(source, destination)
+
+        begin
+          File.unlink(destination)
+          puts "RECOVERED: Incomplete restoration: #{source}"
+        rescue SystemCallError => e
+          had_error = true
+          puts "FAILED: Could not complete recovery: #{source}"
+          warn "Reason: #{e.message}"
+        end
+      else
+        puts "SKIPPED: Original location occupied: #{source}"
+      end
+
+      next
+    end
+
 
     if Dir.exist? (parent)
       puts "Parent directory exist"
@@ -121,13 +162,13 @@ history.reverse_each do |entry|
       next
     end
 
-  begin 
+  begin
     File.link(destination, source)
 
     begin
       File.unlink(destination)
       puts "RESTORED: #{source}"
-    rescue SystemCallError => e 
+    rescue SystemCallError => e
       had_error = true
       puts "PARTIAL: Restore incomplete #{source}"
       warn "Reason: #{e.message}"
