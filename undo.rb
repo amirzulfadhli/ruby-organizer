@@ -1,12 +1,23 @@
 require "json"
 require "fileutils"
 
+if ARGV.include?("--help")
+  puts <<~HELP
+    RubyNest  - Undo File Organization
+
+    Usage: ruby organizer.rb <folder> [options]
+
+    Options:
+      --apply     Restore files
+      --help      Show this help message
+  HELP
+
+  exit 0
+end
+
 folder = ARGV.find { |arg| !["--dry-run", "--apply"].include?(arg)}
 dry_run = ARGV.include?("--dry-run")
 apply = ARGV.include?("--apply")
-
-puts "Folder: #{folder.inspect}"
-puts "Apply mode: #{apply}"
 
 if folder.nil? || !Dir.exist?(folder)
   warn "usage: ruby undo.rb <folder>"
@@ -148,13 +159,6 @@ history.reverse_each do |entry|
       end
 
       next
-    end
-
-
-    if Dir.exist? (parent)
-      puts "Parent directory exist"
-    else
-      puts "Parent directory needs to be created "
     end
 
     if File.symlink?(source) || File.symlink?(destination) || !File.file?(destination)

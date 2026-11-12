@@ -31,6 +31,7 @@ class TestOrganizer < Minitest::Test
     assert File.exist?(source)
     refute Dir.exist?(File.join(@folder, "Images"))
     assert_includes output, "photo.jpg -> Images"
+    refute_includes output, "DEBUG:"
   end
 
   def test_organizes_pdf
@@ -102,5 +103,81 @@ class TestOrganizer < Minitest::Test
       ["first.pdf", "second.pdf"],
       history.map { |entry| File.basename(entry["source"])}
     )
+  end
+
+  def test_missing_folder_shows_usage
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, @script
+    )
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "Usage:"
+    refute_includes errors, "TypeError"
+  end
+
+  def test_nonexistent_folder_returns_error
+    missing = File.join(@folder, "nonexistent")
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, @script, missing
+    )
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "does not exist"
+    refute Dir.exist?(missing)
+  end
+
+  def test_dry_run_rejects_nonexistent_folder
+    missing = File.join(@folder, "nonexistent")
+
+    output, errprs, status = Open3.capture3(
+      RbConfig.ruby, @script, missing, "--dry-run"
+    )
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "does not exist"
+    refute Dir.exist?(missing)
+  end
+
+  def test_rejects_unknown_option
+    source =File.join(@folder, "report.pdf")
+    File.write(source, "important data")
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, @script, @folder, "--unknown"
+    )
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "Unknown option"
+    assert File.exist?(source)
+    refute Dir.exist?(File.join(@folder, "Documents"))
+  end
+
+  def test_rejects_multiple_folder_arguments
+    source = File.join(@folder, "report.pdf")
+    File.write(source, "important data")
+
+    extra_folder = File.join(@folder, "extra")
+    Dir.mkdir(extra_folder)
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, @script, @folder, extra_folder
+    )
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "Expected exactly one folder"
+    assert File.exist?(source)
+    refute Dir.exist?(File.join(@folder, "Documents"))
+  end
+
+  def test_help_displays_usage
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, @script, @folder, "--help"
+    )
+
+    assert status.success?, errors
+    assert_includes output, "Usage:"
+    assert_includes output, "--dry-run"
+    assert_includes output, "--help"
   end
 end

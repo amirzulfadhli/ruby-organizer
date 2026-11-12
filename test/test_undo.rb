@@ -54,6 +54,8 @@ class TestUndo < Minitest::Test
     assert status.success?, errors
     assert_includes output, "WOULD RESTORE"
     assert File.exist?(destination)
+    refute_includes output, "Folder:"
+    refute_includes output, "Apply mode:"
   end
 
   def test_duplicates_history_is_skipped
@@ -152,6 +154,7 @@ class TestUndo < Minitest::Test
     assert File.exist?(source)
     refute File.exist?(destination)
     assert_equal "test content", File.read(source)
+    refute_includes output, "Parent directory exist"
   end
 
   def test_outside_source_is_skipped
@@ -514,5 +517,16 @@ class TestUndo < Minitest::Test
     assert_equal 1, status.exitstatus
     assert File.exist?(source)
     assert_equal "important data", File.read(source)
+  end
+
+  def test_help_displays_usage
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, @script, "--help"
+    )
+
+    assert status.success?, errors
+    assert_includes output, "Usage:"
+    assert_includes output, "--apply"
+    assert_includes output, "--help"
   end
 end
