@@ -48,6 +48,63 @@ unless Dir.exist?(folder)
   exit 1
 end
 
+config_file = File.join(folder, ".ruby_categories.json")
+
+begin
+  custom_categories = if File.file?(config_file)
+    JSON.parse(File.read(config_file))
+  else
+    {}
+  end
+rescue JSON::ParserError
+  puts "Invalid category configuration"
+  exit 1
+end
+
+unless custom_categories.is_a?(Hash)
+  puts "Invalid category structure"
+  exit 1
+end
+
+valid_extensions = custom_categories.values.all? do |extensions|
+  extensions.is_a?(Array) && extensions.all? { |ext| ext.is_a?(String)}
+end
+
+unless valid_extensions
+  puts "Invalid category extensions"
+  exit 1
+end
+
+valid_names = custom_categories.keys.all? do |name|
+  name.is_a?(String) &&
+    !name.strip.empty? &&
+    name !~ /[<>:"\/\\|?*\x00-\x1F]/ &&
+    !name.end_with?("."," ") &&
+    ![".", ".."].include?(name) &&
+    !name.match?(/\A(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?\z/i)
+end
+
+unless valid_names
+  puts "Invalid category name"
+  exit 1
+end
+
+valid_formats = custom_categories.values.flatten.all? do |ext|
+  ext.match?(/\A\.[a-zA-z0-9]+\z/)
+end
+
+unless valid_formats
+  puts "Invalid extension format"
+  exit 1
+end
+
+all_extensions = custom_categories.values.flatten.map(&:downcase)
+
+if all_extensions.uniq.length != all_extensions.length
+  puts "Duplicate category extension"
+  exit 1
+end
+
 history_file = File.join(folder, ".ruby_history.json")
 
 history = if File.exist?(history_file)
@@ -63,7 +120,26 @@ files = Dir.entries(folder)
 puts "Scanning folder: #{File.expand_path(folder)}"
 puts "Found entries: #{files.inspect}"
 
-categories = ["Images", "Documents", "Videos", "Archives", "Others"]
+default_categories = ["Images", "Documents", "Videos", "Archives", "Others"]
+
+categories = default_categories + custom_categories.keys
+
+normalized_names = categories.map(&:downcase)
+
+if normalized_names.uniq.length != normalized_names.length
+  puts "Duplicate category name"
+  exit 1
+end
+
+unsafe_category = categories.find do |category|
+  category_path = File.join(folder, category)
+  File.symlink?(category_path)
+end
+
+if unsafe_category
+  puts "Unsafe category folder: #{unsafe_category}"
+  exit 1
+end
 
 unless dry_run
   categories.each do |category|
@@ -74,13 +150,20 @@ end
 
 files.each do |file|
   next if file == ".ruby_history.json"
+  next if file == ".ruby_categories.json"
 
   file_path = File.join(folder, file)
 
   if File.file?(file_path)
     extension = File.extname(file).downcase
 
-    if [".jpg", ".png", ".gif"].include?(extension)
+    custom_category = custom_categories.find do |name, extensions|
+      extensions.any? { |ext| ext.downcase == extension}
+    end
+
+    if custom_category
+      category = custom_category[0]
+    elsif [".jpg", ".png", ".gif"].include?(extension)
       category = "Images"
     elsif [".pdf", ".txt", ".docx"].include?(extension)
       category = "Documents"

@@ -76,7 +76,7 @@ class TestOrganizer < Minitest::Test
     assert File.exist?(history_file)
 
     history = JSON.parse(File.read(history_file))
-    
+
     assert_equal 1, history.length
     assert_equal File.join(@folder, "report.pdf"),
                   history[0]["source"]
@@ -179,5 +179,227 @@ class TestOrganizer < Minitest::Test
     assert_includes output, "Usage:"
     assert_includes output, "--dry-run"
     assert_includes output, "--help"
+  end
+
+  def test_custom_category
+    config =  {
+      "code" =>  [".rb", ".py", ".js"]
+    }
+
+    File.write(
+      File.join(@folder, ".ruby_categories.json"),
+      JSON.pretty_generate(config)
+    )
+
+    File.write(File.join(@folder, "hello.rb"), "puts 'Hello")
+
+    output, errors, status = run_organizer
+
+    assert status.success?, errors
+    assert File.exist?(File.join(@folder, "Code", "hello.rb"))
+  end
+
+  def test_invalid_category_config_is_rejected
+    config_file = File.join(@folder, ".ruby_categories.json")
+    File.write(config_file, "{ invalid json }")
+
+    source = File.join(@folder, "hello.rb")
+    File.write(source, "puts, `Hello")
+
+    output, errors, status = run_organizer
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "Invalid category configuration"
+    assert File.exist?(source)
+    refute Dir.exist?(File.join(@folder, "others"))
+  end
+
+  def test_invalid_category_structure_is_rejected
+    config_file = File.join(@folder, ".ruby_categories.json")
+
+    File.write(config_file, JSON.generate(["Code", "Images"]))
+    File.write(File.join(@folder, "hello.rb"), "puts, 'Hello")
+
+    output, errors, status = run_organizer
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "Invalid category structure"
+    assert File.exist?(File.join(@folder, "hello.rb"))
+    refute Dir.exist?(File.join(@folder, "others"))
+  end
+
+  def test_invalid_extension_list_is_rejected
+    config_file = File.join(@folder, ".ruby_categories.json")
+
+    File.write(config_file, JSON.generate({
+      "Code" => ".rb"
+    }))
+
+    source = File.join(@folder, "hello.rb")
+    File.write(source, "puts, 'Hello'")
+
+    output, errors, status = run_organizer
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "Invalid category extensions"
+    assert File.exist?(source)
+    refute Dir.exist?(File.join(@folder, "others"))
+  end
+
+  def test_unsafe_category_name_is_rejected
+    config_file = File.join(@folder, ".ruby_categories.json")
+
+    File.write(config_file, JSON.generate({
+      "../outside" => [".rb"]
+    }))
+
+    source = File.join(@folder, "hello.rb")
+    File.write(source, "important data")
+
+    output, errors, status = run_organizer
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "Invalid category name"
+    assert File.exist?(source)
+    assert_equal "important data", File.read(source)
+    refute Dir.exist?(File.join(@folder, "Images"))
+  end
+
+  def test_invalid_extension_format_is_rejected
+    config_file = File.join(@folder, ".ruby_categories.json")
+
+    File.write(config_file, JSON.generate({
+      "code" => ["rb", ".py"]
+    }))
+
+    source = File.join(@folder, "hello.rb")
+    File.write(source, "important data")
+
+    output, errors, status = run_organizer
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "Invalid extension format", errors
+    assert File.exist?(source)
+    refute Dir.exist?(File.join(@folder, "code"))
+  end
+
+  def test_custom_category_overrides_default
+    config_file = File.join(@folder, ".ruby_categories.json")
+
+    File.write(config_file, JSON.generate({
+      "Artwork" => [".jpg"]
+    }))
+
+    source = File.join(@folder, "photo.jpg")
+    File.write(source, "image data")
+
+    output, errors, status = run_organizer
+
+    assert status.success?, errors
+    assert File.exist?(File.join(@folder, "Artwork", "photo.jpg")), output
+    refute File.exist?(File.join(@folder, "Images", "photo.jpg"))
+    refute File.exist?(source)
+  end
+
+  def test_default_category_fallback
+    config_file = File.join(@folder, ".ruby_categories.json")
+
+    File.write(config_file, JSON.generate({
+      "Code" => [".rb", ".py"]
+    }))
+
+    source = File.join(@folder, "report.pdf")
+    File.write(source, "important document")
+
+    output, errors, status = run_organizer
+
+    assert status.success?, errors
+    assert File.exist?(File.join(@folder, "Documents", "report.pdf"))
+    refute File.exist?(source)
+    assert File.exist?(config_file)
+  end
+
+  def test_duplicate_custom_extensions_are_rejected
+    config_file = File.join(@folder, ".ruby_categories.json")
+
+    File.write(config_file, JSON.generate({
+      "Code" => [".rb", ".py"],
+      "Scripts" => [".rb", ".js"]
+    }))
+
+    source = File.join(@folder, "hello.rb")
+    File.write(source, "important data")
+
+    output, errors, status = run_organizer
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "Duplicate category extension", errors
+    assert File.exist?(source)
+    refute Dir.exist?(File.join(@folder, "code"))
+  end
+
+  def test_case_insensitive_duplicate_extensions
+    config_file = File.join(@folder, ".ruby_categories.json")
+
+    File.write(config_file, JSON.generate({
+      "code" => [".rb"],
+      "Scripts" => [".RB"]
+    }))
+
+    source = File.join(@folder, "hello.rb")
+    File.write(source, "important data")
+
+    output, errors, status = run_organizer
+
+    assert_equal 1, status.exitstatus, errors
+    assert_includes output, "Duplicate category extension"
+    assert_equal "important data", File.read(source)
+    refute Dir.exist?(File.join(@folder, "Code"))
+  end
+
+  def test_symlinked_category_folder_is_rejected
+    outside = Dir.mktmpdir("ruby-outside-")
+    linked = File.join(@folder, "Code")
+
+    begin
+    File.symlink(outside, linked)
+    rescue Errno::EACCES, Errno::EPERM, NotImplementedError
+      puts "Symlink is not permitted"
+    end
+
+    File.write(
+      File.join(@folder, ".ruby_categories.json"),
+      JSON.generate({ "Code" => [".rb"]})
+    )
+
+    source = File.join(@folder, "hello.rb")
+    File.write(source, "important data")
+
+    output, errors, status = run_organizer
+
+    assert_equal 1, status.exitstatus, errors
+    assert_includes output, "Unsafe category folder", errors
+    assert_equal "important data", File.read(source)
+    refute File.exist?(File.join(outside, "hello.rb"))
+  ensure
+    FileUtils.remove_entry(outside) if outside && Dir.exist?(outside)
+  end
+
+  def test_duplicate_category_name_is_rejected
+    config_file = File.join(@folder, ".ruby_categories.json")
+
+    File.write(config_file, JSON.generate({
+      "images" => [".rb"]
+    }))
+
+    source = File.join(@folder, "hello.rb")
+    File.write(source, "important data")
+
+    output, errors, status = run_organizer
+
+    assert_equal 1, status.exitstatus, errors
+    assert_includes output, "Duplicate category name", errors
+    assert_equal "important data", File.read(source)
+    refute Dir.exist?(File.join(@folder, "Images"))
   end
 end
