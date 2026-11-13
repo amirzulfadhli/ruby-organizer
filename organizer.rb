@@ -1,6 +1,7 @@
 require "fileutils"
 require "json"
 require "time"
+require "securerandom"
 
 if ARGV.include?("--help")
   puts <<~HELP
@@ -107,10 +108,33 @@ end
 
 history_file = File.join(folder, ".ruby_history.json")
 
-history = if File.exist?(history_file)
-  JSON.parse(File.read(history_file))
-else
-  []
+begin
+    history = if File.exist?(history_file)
+    JSON.parse(File.read(history_file))
+  else
+    []
+  end
+rescue JSON::ParserError
+  puts "Invalid history file"
+  exit 1
+end
+
+unless history.is_a?(Array)
+  puts "Invalid history structure"
+  exit 1
+end
+
+valid_entries = history.all? do |entry|
+  entry.is_a?(Hash) &&
+    entry["source"].is_a?(String) &&
+    !entry["source"].strip.empty? &&
+    entry["destination"].is_a?(String) &&
+    !entry["destination"].strip.empty?
+end
+
+unless valid_entries
+  puts "Invalid history entries"
+  exit 1
 end
 
 new_moves = []
@@ -200,10 +224,40 @@ end
 unless dry_run || new_moves.empty?
   history.concat(new_moves)
 
-  File.write(
-    history_file,
-    JSON.pretty_generate(history)
-  )
+  temp_history = "#{history_file}.tmp-#{SecureRandom.hex(8)}"
+
+  begin
+    File.write(temp_history, JSON.pretty_generate(history))
+    File.rename(temp_history, history_file)
+  rescue IOError, SystemCallError => e
+    warn "History save failed #{e.message}"
+
+    new_moves.reverse_each do |move|
+      source = move[:source]
+      destination = move[:destination]
+
+      begin
+        if File.exist?(source) || File.symlink?(source) || !File.exist?(destination) || File.symlink?(destination)
+          warn "ROLLBACK SKIPPED: #{destination}"
+          next
+        end
+
+        File.link(destination,source)
+        File.unlink(destination)
+
+        puts "ROLLED BACK: #{source}"
+
+      rescue SystemCallError => rollback_error
+        warn "ROLLBACK FAILED: #{source}: #{rollback_error.message}"
+      end
+    end
+
+    exit 1
+
+  ensure
+    File.delete(temp_history) if File.exist?(temp_history)
+  end
+
 
   puts "History saved: #{history_file}"
 end

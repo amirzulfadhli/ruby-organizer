@@ -402,4 +402,130 @@ class TestOrganizer < Minitest::Test
     assert_equal "important data", File.read(source)
     refute Dir.exist?(File.join(@folder, "Images"))
   end
+
+  def test_invalid_history_json_is_rejected
+    history_file = File.join(@folder, ".ruby_history.json")
+    File.write(history_file, "{invalid json}")
+
+    source = File.join(@folder, "report.pdf")
+    File.write(source, "important data")
+
+    output, errors, status = run_organizer
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "Invalid history file"
+    assert_equal "important data", File.read(source)
+    refute Dir.exist?(File.join(@folder, "Documents"))
+  end
+
+  def test_invalid_history_structure_is_rejected
+    history_file = File.join(@folder, ".ruby_history.json")
+    File.write(history_file, JSON.generate({
+      "source" => "report.pdf"
+    }))
+
+    source = File.join(@folder, "report.pdf")
+    File.write(source, "important data")
+
+    output, errors, status = run_organizer
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "Invalid history structure", errors
+    assert_equal "important data", File.read(source)
+    refute Dir.exist?(File.join(@folder, "Documents"))
+  end
+
+  def test_invalid_history_entry_is_rejected
+    history_file = File.join(@folder, ".ruby_history.json")
+
+    File.write(history_file, JSON.generate([{
+      "source" => nil,
+      "destination" => "Documents/report.pdf"
+    }]))
+
+    source = File.join(@folder, "report.pdf")
+    File.write(source, "important data")
+
+    output, errors, status = run_organizer
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "Invalid history entries"
+    assert_equal "important data", File.read(source)
+    refute Dir.exist?(File.join(@folder, "Documents"))
+  end
+
+  def test_failed_history_write_preserves_old_history
+    history_file = File.join(@folder, ".ruby_history.json")
+    original_history = JSON.pretty_generate([])
+
+    File.write(history_file, original_history)
+
+    source = File.join(@folder, "report.pdf")
+    File.write(source, "important data")
+
+    helper = File.expand_path("support/fail_history_write.rb", __dir__)
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, "-r", helper, @script, @folder
+    )
+
+    assert_equal 1, status.exitstatus
+    assert_includes errors, "Simulated interrupted history write"
+    assert_equal original_history, File.read(history_file)
+  end
+
+  def test_history_failure_restores_original_file
+    history_file = File.join(@folder, ".ruby_history.json")
+    File.write(history_file, "[]")
+
+    source = File.join(@folder, "report.pdf")
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    File.write(source, "important data")
+
+    helper = File.expand_path("support/fail_history_write.rb", __dir__)
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, "-r", helper, @script, @folder
+    )
+
+    assert_equal 1, status.exitstatus
+    assert_includes errors, "Simulated interrupted history write"
+
+    assert File.exist?(source),
+      "STDOUT: #{output.inspect}\nSTDERR: #{errors.inspect}\nDestination exists #{File.exist?(destination)}"
+    assert_equal "important data", File.read(source)
+    refute File.exist?(destination)
+  end
+
+  def test_history_failure_restores_multiple_files
+    history_file = File.join(@folder, ".ruby_history.json")
+    File.write(history_file, "[]")
+
+    files = ["report.pdf", "notes.pdf"]
+
+    files.each do |filename|
+      File.write(File.join(@folder, filename), filename)
+    end
+
+    helper = File.expand_path("support/fail_history_write.rb", __dir__)
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, "-r", helper, @script, @folder
+    )
+
+    assert_equal 1, status.exitstatus
+    assert_includes errors, "Simulated interrupted history write"
+
+    files.each do |filename|
+      source = File.join(@folder, filename)
+      destination = File.join(@folder, "Documents", filename)
+
+      assert File.exist?(source), "#{filename} was not restored"
+      assert_equal filename, File.read(source)
+      refute File.exist?(destination)
+    end
+
+    assert_equal "[]", File.read(history_file)
+  end
 end
