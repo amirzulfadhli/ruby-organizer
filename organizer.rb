@@ -239,6 +239,7 @@ unless dry_run || new_moves.empty?
       begin
         if File.exist?(source) || File.symlink?(source) || !File.exist?(destination) || File.symlink?(destination)
           warn "ROLLBACK SKIPPED: #{destination}"
+          warn "MANUAL RECOVERY REQUIRED: #{destination} could not be rrestored to #{source}"
           next
         end
 
@@ -249,6 +250,7 @@ unless dry_run || new_moves.empty?
 
       rescue SystemCallError => rollback_error
         warn "ROLLBACK FAILED: #{source}: #{rollback_error.message}"
+        warn "MANUAL RECOVERY REQUIRED: Move #{destination} back to #{source} after checking both paths"
       end
     end
 

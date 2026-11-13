@@ -469,6 +469,10 @@ class TestOrganizer < Minitest::Test
       RbConfig.ruby, "-r", helper, @script, @folder
     )
 
+    temp_files = Dir.glob(File.join(@folder, ".ruby_history.json.tmp-*"))
+
+    assert_empty temp_files
+
     assert_equal 1, status.exitstatus
     assert_includes errors, "Simulated interrupted history write"
     assert_equal original_history, File.read(history_file)
@@ -527,5 +531,77 @@ class TestOrganizer < Minitest::Test
     end
 
     assert_equal "[]", File.read(history_file)
+  end
+
+  def test_successful_history_save_cleans_temp_files
+    source = File.join(@folder, "report.pdf")
+    history_file = File.join(@folder, ".ruby_history.json")
+
+    File.write(source, "important data")
+
+    output, errors, status = run_organizer
+
+    assert_equal 0, status.exitstatus, errors
+    assert File.exist?(history_file)
+
+    temp_files = Dir.glob(File.join(@folder, ".ruby_history.json.tmp-*"))
+
+    assert_empty temp_files
+  end
+
+  def test_rollback_does_not_overwrite_existing_source
+    history_file = File.join(@folder, ".ruby_history.json")
+    File.write(history_file, "[]")
+
+    source = File.join(@folder, "report.pdf")
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    File.write(source, "important data")
+
+    helper = File.expand_path("support/fail_history_with_collision.rb", __dir__)
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, "-r", helper, @script, @folder
+    )
+
+    assert_equal 1, status.exitstatus,
+      "STDOUT: #{output.inspect}\nSTDERR: #{errors.inspect}"
+
+    assert_includes errors, "Simulated history failure with source collision"
+    assert_includes errors, "ROLLBACK SKIPPED"
+    assert_includes errors, "MANUAL RECOVERY REQUIRED"
+
+    assert_equal "new external data", File.read(source)
+    assert_equal "important data", File.read(destination)
+    assert_equal "[]", File.read(history_file)
+  end
+
+  def test_rollback_failure_requires_manual_recovery
+    history_file = File.join(@folder, ".ruby_history.json")
+    File.write(history_file, "[]")
+
+    source = File.join(@folder, "report.pdf")
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    File.write(source, "important data")
+
+    helper = File.expand_path("support/fail_history_and_rollback.rb", __dir__)
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, "-r", helper, @script, @folder
+    )
+
+    assert_equal 1, status.exitstatus, errors
+
+    assert_includes errors, "Simulated history write failure"
+    assert_includes errors, "ROLLBACK FAILED"
+
+    assert File.exist?(destination)
+    assert_equal "important data", File.read(destination)
+    refute File.exist?(source)
+
+    assert_equal "[]", File.read(history_file)
+
+    assert_includes errors, "MANUAL RECOVERY REQUIRED"
   end
 end
