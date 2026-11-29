@@ -604,4 +604,253 @@ class TestOrganizer < Minitest::Test
 
     assert_includes errors, "MANUAL RECOVERY REQUIRED"
   end
+
+  def test_recursive_option_is_accepted
+    source = File.join(@folder, "report.pdf")
+    File.write(source, "important data")
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, @script, @folder,"--recursive", "--dry-run"
+    )
+
+    assert_equal 0, status.exitstatus,
+      "STDOUT: #{output}\nSTDEER: #{errors}"
+
+    assert File.exist?(source)
+  end
+
+  def test_recursive_organizes_nested_files
+    subfolder = File.join(@folder, "notes.pdf")
+    Dir.mkdir(subfolder)
+
+    source = File.join(subfolder, "notes.pdf")
+    destination = File.join(@folder, "Documents", "notes.pdf")
+
+    File.write(source, "lecture notes")
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, @script, @folder, "--recursive"
+    )
+
+    assert_equal 0, status.exitstatus, errors
+    assert File.exist?(destination),
+      "STDOUT: #{output.inspect}\n" \
+      "STDDERR: #{errors.inspect}\n" \
+      "Source exist: #{File.exist?(source)}"
+    assert_equal "lecture notes", File.read(destination)
+    refute File.exist?(source)
+  end
+
+  def test_recursive_history_records_original_path
+    subfolder = File.join(@folder, "University")
+    Dir.mkdir(subfolder)
+
+    source = File.join(subfolder, "notes.pdf")
+    destination = File.join(@folder, "Documents", "notes.pdf")
+    history_file = File.join(@folder, ".ruby_history.json")
+
+    File.write(source, "lecturenotes")
+
+    outpur, errors, status = Open3.capture3(
+      RbConfig.ruby, @script, @folder, "--recursive"
+    )
+
+    assert_equal 0, status.exitstatus, errors
+    assert File.exist?(destination)
+
+    history = JSON.parse(File.read(history_file))
+    assert_equal File.expand_path(source), history.last["source"]
+    assert_equal File.expand_path(destination), history.last["destination"]
+  end
+
+  def test_recursive_files_can_be_undone
+    subfolder = File.join(@folder, "University")
+    Dir.mkdir(subfolder)
+
+    source = File.join(subfolder, "notes.pdf")
+    destination = File.join(@folder, "Documents", "notes.pdf")
+
+    File.write(source, "lecture notes")
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, @script, @folder, "--recursive"
+    )
+
+    assert_equal 0, status.exitstatus, errors
+    assert File.exist?(destination)
+    refute File.exist?(source)
+
+    undo_script = File.expand_path("../undo.rb", __dir__)
+
+    _, errors, status = Open3.capture3(
+      RbConfig.ruby, undo_script, @folder, "--apply"
+    )
+
+    assert_equal 0, status.exitstatus, errors
+    assert File.exist?(source)
+    assert_equal "lecture notes", File.read(source)
+    refute File.exist?(destination)
+  end
+
+  def test_recursive_duplicate_filenames_are_preserved
+    university = File.join(@folder, "University")
+    work = File.join(@folder, "Work")
+
+    Dir.mkdir(university)
+    Dir.mkdir(work)
+
+    first = File.join(university, "notes.pdf")
+    second = File.join(work, "notes.pdf")
+    destination = File.join(@folder, "Documents", "notes.pdf")
+
+    File.write(first, "university notes")
+    File.write(second, "work notes")
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, @script, @folder, "--recursive"
+    )
+
+    assert_equal 0, status.exitstatus, errors
+    assert File.exist?(destination)
+
+    remaining = [first, second].select { |path| File.exist?(path)}
+
+    assert_equal 1, remaining.length
+
+    contents = [
+      File.read(destination),
+      File.read(remaining.first)
+    ]
+
+    assert_equal ["university notes", "work notes"].sort, contents.sort
+
+    history_file = File.join(@folder, ".ruby_history.json")
+    history = JSON.parse(File.read(history_file))
+
+    assert_equal 1, history.length
+  end
+
+  def test_recursive_skips_existing_category_folders
+    documents = File.join(@folder, "Documents")
+    Dir.mkdir(documents)
+
+    source = File.join(documents, "photo.jpg")
+    destination = File.join(@folder, "Images", "photo.jpg")
+
+    File.write(source, "existing image")
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, @script, @folder, "--recursive"
+    )
+
+    assert_equal 0, status.exitstatus, errors
+
+    assert File.exist?(source)
+    assert_equal "existing image", File.read(source)
+    refute File.exist?(destination)
+
+    history_file = File.join(@folder, ".ruby_history.json")
+    refute File.exist?(history_file)
+  end
+
+  def test_recursive_skips_directory_symlinks
+    Dir.mktmpdir("ruby-external-") do |outside|
+      external_file = File.join(outside, "private.pdf")
+      File.write(external_file, "private data")
+
+      linked_folder = File.join(@folder, "LinkedOutside")
+
+      begin
+        File.symlink(outside, linked_folder)
+      rescue Errno::EPERM, Errno::EACCES, NotImplementedError
+        skip "Directory symlink creation not permitted"
+      end
+      
+      output, errors, status = Open3.capture3(
+        RbConfig.ruby, @script, @folder, "--recursive"
+      )
+
+      assert_equal 0, status.exitstatus, errors
+
+      assert File.symlink?(linked_folder)
+      assert_equal "private data", File.read(external_file)
+    
+      destination = File.join(@folder, "Documents", "private.pdf")
+      refute File.exist?(destination)
+
+      history_file = File.join(@folder, ".ruby_history.json")
+      refute File.exist?(history_file)
+    end
+  end
+
+  def test_recursive_dry_run_preserves_nested_files
+    subfolder = File.join(@folder, "University")
+    Dir.mkdir(subfolder)
+
+    source = File.join(subfolder, "notes.pdf")
+    destination = File.join(@folder, "Documents", "notes.pdf")
+    history_file = File.join(@folder, ".ruby_history.json")
+
+    File.write(source, "lecture notes")
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, @script, @folder, "--recursive", "--dry-run"
+    )
+
+    assert_equal 0, status.exitstatus, errors
+
+    assert File.exist?(source)
+    assert_equal "lecture notes", File.read(source)
+
+    refute File.exist?(destination)
+    refute File.exist?(history_file)
+    refute Dir.exist?(File.join(@folder, "Documents"))
+
+    assert_includes output, "notes.pdf -> Documents"
+  end
+
+  def test_recursive_skips_git_directory
+    git_folder = File.join(@folder, ".git")
+    Dir.mkdir(git_folder)
+
+    config = File.join(git_folder, "config")
+    File.write(config, "repository metadata")
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, @script, @folder, "--recursive"
+    )
+
+    assert_equal 0, status.exitstatus, errors
+
+    assert File.exist?(config)
+    assert_equal "repository metadata", File.read(config)
+
+    refute File.exist?(File.join(@folder, "Others", "config"))
+  end
+
+  def test_recursive_skips_other_version_control_folders
+    [".svn", ".hg"].each do |name|
+      folder = File.join(@folder, name)
+      Dir.mkdir(folder)
+
+      File.write(File.join(folder, "metadata.txt"), name)
+    end
+
+    output, errors, status = Open3.capture3(
+      RbConfig.ruby, @script, @folder, "--recursive"
+    )
+
+    assert_equal 0, status.exitstatus, errors
+
+    [".svn", ".hg"].each do |name|
+      original = File.join(@folder, name, "metadata.txt")
+      assert File.exist?(original),
+          "Missing: #{original}\n" \
+          "STDOUT: #{output.inspect}" \
+          "STDERR: #{errors.inspect}"
+      assert_equal name, File.read(original)
+    end
+
+    refute File.exist?(File.join(@folder, "Documents", "metadata.txt"))
+  end
 end

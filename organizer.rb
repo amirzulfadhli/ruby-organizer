@@ -2,6 +2,7 @@ require "fileutils"
 require "json"
 require "time"
 require "securerandom"
+require "find"
 
 if ARGV.include?("--help")
   puts <<~HELP
@@ -11,17 +12,18 @@ if ARGV.include?("--help")
 
     Options:
       --dry-run   Preview without moving files
+      --recursive Include files from subfolders
       --help      Show this help message
   HELP
 
   exit 0
 end
 
+allowed_options = ["--dry-run", "--recursive"]
 
-folder = ARGV.find { |arg| arg != "--dry-run" }
+folder = ARGV.find { |arg| !allowed_options.include?(arg) }
 dry_run = ARGV.include?("--dry-run")
-
-allowed_options = ["--dry-run"]
+recursive = ARGV.include?("--recursive")
 
 unknown_options = ARGV.select do |arg|
   arg.start_with?("--") && !allowed_options.include?(arg)
@@ -32,7 +34,7 @@ unless unknown_options.empty?
   exit 1
 end
 
-folder_args = ARGV.reject { |arg| arg == "--dry-run"}
+folder_args = ARGV.reject { |arg| allowed_options.include?(arg)}
 
 if folder_args.length > 1
   puts "Error: Expected exactly one folder"
@@ -139,14 +141,52 @@ end
 
 new_moves = []
 
-files = Dir.entries(folder)
-
-puts "Scanning folder: #{File.expand_path(folder)}"
-puts "Found entries: #{files.inspect}"
-
 default_categories = ["Images", "Documents", "Videos", "Archives", "Others"]
 
 categories = default_categories + custom_categories.keys
+
+unsafe_category = categories.find do |category|
+  category_path = File.join(folder, category)
+  File.symlink?(category_path)
+end
+
+if unsafe_category
+  puts "Unsafe category folder: #{unsafe_category}"
+  exit 1
+end
+
+files = if recursive
+  root = File.expand_path(folder)
+  found = []
+
+  Find.find(root) do |path|
+    next if path == root
+
+    if File.symlink?(path)
+      Find.prune
+    elsif File.directory?(path)
+      directory_name = File.basename(path)
+
+      category_at_root = File.dirname(path) == root &&
+        categories.any? { |name| name.casecmp?(directory_name) }
+
+      protected_directories = [".git", ".svn", ".hg"]
+
+      if protected_directories.include?(directory_name) || category_at_root
+        Find.prune
+      end
+    elsif File.file?(path)
+      found << path.delete_prefix("#{root}#{File::SEPARATOR}")
+    end
+  end
+
+  found
+else
+  Dir.entries(folder)
+end
+
+puts "Scanning: #{File.expand_path(folder)}"
+puts "Found entries: #{files.inspect}"
 
 normalized_names = categories.map(&:downcase)
 
@@ -200,7 +240,7 @@ files.each do |file|
     end
 
     destination_folder = File.join(folder, category)
-    destination = File.join(destination_folder, file)
+    destination = File.join(destination_folder, File.basename(file))
 
     if File.exist?(destination)
       puts "SKIPPED: #{file} already exists in #{category}"
