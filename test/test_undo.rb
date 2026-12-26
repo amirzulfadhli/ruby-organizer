@@ -39,6 +39,12 @@ class TestUndo < Minitest::Test
     )
   end
 
+  def read_history
+    JSON.parse(
+      File.read(File.join(@folder, ".ruby_history.json"))
+    )
+  end
+
   def test_valid_undo_preview
     destination = File.join(@folder, "Documents", "report.pdf")
     FileUtils.mkdir_p(File.dirname(destination))
@@ -49,6 +55,8 @@ class TestUndo < Minitest::Test
       "destination" => destination
     }])
 
+    original_history = read_history
+
     output, errors, status = run_undo
 
     assert status.success?, errors
@@ -56,6 +64,7 @@ class TestUndo < Minitest::Test
     assert File.exist?(destination)
     refute_includes output, "Folder:"
     refute_includes output, "Apply mode:"
+    assert_equal original_history, read_history
   end
 
   def test_duplicates_history_is_skipped
@@ -90,12 +99,15 @@ class TestUndo < Minitest::Test
       "destination" => destination
     }])
 
+    original_history = read_history
+
     output, errors, status = run_undo(apply: true)
 
     assert status.success?, errors
     assert_includes output, "SKIPPED: Original location occupied"
     assert_equal "original", File.read(source)
     assert_equal "organized", File.read(destination)
+    assert_equal original_history, read_history
   end
 
   def test_missing_destination_is_skipped
@@ -155,6 +167,7 @@ class TestUndo < Minitest::Test
     refute File.exist?(destination)
     assert_equal "test content", File.read(source)
     refute_includes output, "Parent directory exist"
+    assert_empty read_history
   end
 
   def test_outside_source_is_skipped
@@ -528,5 +541,32 @@ class TestUndo < Minitest::Test
     assert_includes output, "Usage:"
     assert_includes output, "--apply"
     assert_includes output, "--help"
+  end
+
+  def test_repeated_undo
+    source = File.join(@folder, "report.pdf")
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    FileUtils.mkdir_p(File.dirname(destination))
+    File.write(destination, "test")
+
+    save_history([{
+      "source" => source,
+      "destination" => destination
+    }])
+
+    output, errors, status = run_undo(apply: true)
+
+    assert status.success?, errors
+    assert_includes output, "RESTORED:"
+    assert_empty read_history
+
+    output, errors, status = run_undo(apply: true)
+
+    assert status.success?, errors
+    refute_includes output, "RESTORED:"
+    refute_includes output, "SKIPPED:"
+    assert_equal "test", File.read(source)
+    assert_empty read_history
   end
 end

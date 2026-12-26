@@ -1,5 +1,6 @@
 require "json"
 require "fileutils"
+require "securerandom"
 
 if ARGV.include?("--help")
   puts <<~HELP
@@ -60,6 +61,7 @@ root = File.expand_path(folder)
 seen = {}
 
 had_error = false
+completed_entries = []
 
 history.reverse_each do |entry|
   unless entry.is_a?(Hash) &&
@@ -148,6 +150,7 @@ history.reverse_each do |entry|
 
         begin
           File.unlink(destination)
+          completed_entries << entry
           puts "RECOVERED: Incomplete restoration: #{source}"
         rescue SystemCallError => e
           had_error = true
@@ -171,6 +174,7 @@ history.reverse_each do |entry|
 
     begin
       File.unlink(destination)
+      completed_entries << entry
       puts "RESTORED: #{source}"
     rescue SystemCallError => e
       had_error = true
@@ -185,6 +189,29 @@ history.reverse_each do |entry|
 
   else
     puts "WOULD RESTORE: #{source}"
+  end
+end
+
+if apply && !completed_entries.empty?
+  remaining_history = history.reject do |entry|
+    completed_entries.any? do |completed|
+      completed.equal?(entry)
+    end
+  end
+
+  temp_history = "#{history_file}.tmp-#{SecureRandom.hex(8)}"
+
+  begin
+    File.write(temp_history, JSON.pretty_generate(remaining_history))
+    File.rename(temp_history, history_file)
+
+    puts "History updated: #{history_file}"
+  rescue IOError, SystemCallError => e
+    had_error = true
+    warn "History update failed: #{e.message}"
+    warn "Files were restored, but history may contain outdated entries"
+  ensure
+    File.delete(temp_history) if File.exist?(temp_history)
   end
 end
 
