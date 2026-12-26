@@ -84,6 +84,7 @@ class TestUndo < Minitest::Test
     assert status.success?, errors
     assert_equal 1, output.scan("RESTORED:").length
     assert_includes output, "SKIPPED: Duplicate history path"
+    assert_empty read_history
   end
 
   def test_existing_original_is_not_overwritten

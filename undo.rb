@@ -195,7 +195,7 @@ end
 if apply && !completed_entries.empty?
   remaining_history = history.reject do |entry|
     completed_entries.any? do |completed|
-      completed.equal?(entry)
+      completed == entry
     end
   end
 
