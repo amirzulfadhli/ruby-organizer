@@ -569,4 +569,45 @@ class TestUndo < Minitest::Test
     assert_equal "test", File.read(source)
     assert_empty read_history
   end
+
+  def test_mixes_restoration_history
+    report_source = File.join(@folder, "report.pdf")
+    report_destination = File.join(@folder, "Documents", "report.pdf")
+
+    photo_source = File.join(@folder, "photo.jpg")
+    photo_destination = File.join(@folder, "Images", "photo.jpg")
+
+    FileUtils.mkdir_p(File.dirname(report_destination))
+    FileUtils.mkdir_p(File.dirname(photo_destination))
+
+    File.write(report_destination, "report")
+    File.write(photo_destination, "organized photo")
+    File.write(photo_source, "original photo")
+
+    report_entry = {
+      "source" => report_source,
+      "destination" => report_destination
+    }
+
+    photo_entry = {
+      "source" => photo_source,
+      "destination" => photo_destination
+    }
+
+    save_history([report_entry, photo_entry])
+
+    output, errors, status = run_undo(apply: true)
+
+    assert status.success?, errors
+    assert_includes output, "RESTORED:"
+    assert_includes output, "SKIPPED: Original location occupied"
+
+    assert_equal "report", File.read(report_source)
+    refute File.exist?(report_destination)
+
+    assert_equal "original photo", File.read(photo_source)
+    assert_equal "organized photo", File.read(photo_destination)
+
+    assert_equal [photo_entry], read_history
+  end
 end
