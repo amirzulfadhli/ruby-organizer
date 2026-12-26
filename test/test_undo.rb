@@ -378,6 +378,8 @@ class TestUndo < Minitest::Test
       "destination" => destination
     }])
 
+    original_history = read_history
+
     output, errors, status = run_undo(apply: true, fail_unlink: true)
 
     assert_equal 1, status.exitstatus
@@ -388,6 +390,7 @@ class TestUndo < Minitest::Test
     assert_equal "important data", File.read(destination)
     assert_equal "important data", File.read(source)
     assert File.identical?(source, destination)
+    assert_equal original_history, read_history
 
     retry_output, retry_errors, retry_status = run_undo(apply: true)
 
@@ -398,6 +401,7 @@ class TestUndo < Minitest::Test
     refute File.exist?(destination)
 
     assert_equal "important data", File.read(source)
+    assert_empty read_history
   end
 
   def test_same_source_and_destination_is_skipped
@@ -450,6 +454,8 @@ class TestUndo < Minitest::Test
       "destination" => destination
     }])
 
+    original_history = read_history
+
     _, _, first_status = run_undo(apply: true, fail_unlink: true)
     assert_equal 1, first_status.exitstatus
 
@@ -460,6 +466,7 @@ class TestUndo < Minitest::Test
     assert File.identical?(source, destination)
     assert_equal "important data", File.read(source)
     assert_equal "important data", File.read(destination)
+    assert_equal original_history, read_history
   end
 
   def test_invalid_history_aborts_before_restoration
