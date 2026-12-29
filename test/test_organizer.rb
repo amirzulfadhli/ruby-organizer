@@ -15,7 +15,7 @@ class TestOrganizer < Minitest::Test
     FileUtils.remove_entry(@folder)
   end
 
-  def run_organizer(*args, fail_move: false)
+  def run_organizer(*args, fail_move: false, fail_moves: "2")
     command = [RbConfig.ruby]
 
     if fail_move
@@ -24,7 +24,7 @@ class TestOrganizer < Minitest::Test
 
     command += [@script, @folder, *args]
    
-    Open3.capture3(*command)
+    Open3.capture3({"FAIL_MOVES" => fail_moves}, *command)
   end
 
   def test_dry_run_does_not_move_files
@@ -938,5 +938,41 @@ class TestOrganizer < Minitest::Test
     end
 
     assert_empty JSON.parse(File.read(history_file))
+  end
+
+  def test_multiple_move_failures
+    files = ["one.pdf", "two.pdf", "three.pdf", "foyr.pdf"]
+
+    files.each do |file|
+      File.write(File.join(@folder, file), file)
+    end
+
+    output, errors, status = run_organizer(fail_move: true, fail_moves: "2,4")
+
+    assert_equal 1, status.exitstatus
+    assert_equal 2, errors.scan("Simulated move failure").length
+
+    history_file = File.join(@folder, ".ruby_history.json")
+    history = JSON.parse(File.read(history_file))
+
+    assert_equal 2, history.length
+
+    files.each do |file|
+      source = File.join(@folder, file)
+      destination = File.join(@folder, "Documents", file)
+
+      if File.exist?(source)
+        assert_equal file, File.read(source)
+        refute File.exist?(destination)
+      else
+        assert File.exist?(destination)
+        assert_equal file, File.read(destination)
+      end
+    end
+
+    history.each do |entry|
+      assert File.exist?(entry["destination"])
+      refute File.exist?(entry["source"])
+    end
   end
 end
