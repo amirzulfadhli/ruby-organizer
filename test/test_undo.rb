@@ -15,7 +15,7 @@ class TestUndo < Minitest::Test
     FileUtils.remove_entry(@folder) if  @folder && Dir.exist?(@folder)
   end
 
-  def run_undo(apply: false, fail_move: false, fail_unlink: false, fail_history: false, fail_rollback: false)
+  def run_undo(apply: false, fail_move: false, fail_unlink: false, fail_history: false, fail_rollback: false, fail_collision: false)
     args = [RbConfig.ruby]
 
     if fail_move
@@ -32,6 +32,10 @@ class TestUndo < Minitest::Test
 
     if fail_rollback
       args += ["-r", File.expand_path("support/fail_undo_rollback.rb", __dir__)]
+    end
+
+    if fail_collision
+      args += ["-r", File.expand_path("support/fail_undo_with_collision.rb", __dir__)]
     end
 
     args += [@script, @folder]
@@ -688,6 +692,35 @@ class TestUndo < Minitest::Test
     assert File.exist?(source)
     assert_equal "important data", File.read(source)
     refute File.exist?(destination)
+
+    assert_equal original_history, read_history
+  end
+
+  def test_rollback_collision_preserves_both_files
+    source = File.join(@folder, "report.pdf")
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    FileUtils.mkdir_p(File.dirname(destination))
+    File.write(destination, "important data")
+
+    save_history([{
+      "source" => source,
+      "destination" => destination
+    }])
+
+    original_history = read_history
+
+    output, errors, status = run_undo(apply: true, fail_collision: true)
+
+    assert_equal 1, status.exitstatus
+    assert_includes errors, "History update failed"
+    assert_includes errors, "ROLLBACK SKIPPED:"
+    assert_includes errors, "MANUAL RECOVERY REQUIRED"
+
+    assert_equal "important data", File.read(source)
+    assert_equal "new external data", File.read(destination)
+
+    refute File.identical?(source, destination)
 
     assert_equal original_history, read_history
   end
