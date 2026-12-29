@@ -140,6 +140,7 @@ unless valid_entries
 end
 
 new_moves = []
+had_error = false
 
 default_categories = ["Images", "Documents", "Videos", "Archives", "Others"]
 
@@ -250,13 +251,25 @@ files.each do |file|
     puts "#{file} -> #{category}"
 
     unless dry_run
-      FileUtils.mv(file_path, destination)
+      # FileUtils.mv(file_path, destination)
 
-      new_moves << {
-        source: File.expand_path(file_path),
-        destination: File.expand_path(destination),
-        moved_at: Time.now.utc.iso8601
-      }
+      # new_moves << {
+      #   source: File.expand_path(file_path),
+      #   destination: File.expand_path(destination),
+      #   moved_at: Time.now.utc.iso8601
+      # }
+      begin
+        FileUtils.mv(file_path, destination)
+
+        new_moves << {
+          source: File.expand_path(file_path),
+          destination: File.expand_path(destination),
+          moved_at: Time.now.utc.iso8601
+        }
+      rescue IOError, SystemCallError => e
+        had_error = true
+        warn "FAILED: #{file}: #{e.message}" 
+      end
     end
   end
 end
@@ -303,3 +316,5 @@ unless dry_run || new_moves.empty?
 
   puts "History saved: #{history_file}"
 end
+
+exit 1 if had_error

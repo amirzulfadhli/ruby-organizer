@@ -15,10 +15,16 @@ class TestOrganizer < Minitest::Test
     FileUtils.remove_entry(@folder)
   end
 
-  def run_organizer(*args)
-    Open3.capture3(
-      RbConfig.ruby, @script, @folder, *args
-    )
+  def run_organizer(*args, fail_move: false)
+    command = [RbConfig.ruby]
+
+    if fail_move
+      command += ["-r", File.expand_path("support/fail_organizer_move.rb", __dir__)]
+    end
+
+    command += [@script, @folder, *args]
+   
+    Open3.capture3(*command)
   end
 
   def test_dry_run_does_not_move_files
@@ -852,5 +858,37 @@ class TestOrganizer < Minitest::Test
     end
 
     refute File.exist?(File.join(@folder, "Documents", "metadata.txt"))
+  end
+
+  def test_move_failure_preserves_successful_history
+    first = File.join(@folder, "report.pdf")
+    second = File.join(@folder, "notes.pdf")
+
+    File.write(first, "first document")
+    File.write(second, "second document")
+
+    output, errors, status = run_organizer(fail_move: true)
+
+    assert_equal 1, status.exitstatus
+
+    history_file = File.join(@folder, ".ruby_history.json")
+
+    assert File.exist?(history_file), "Successful move was not recorded"
+
+    history = JSON.parse(File.read(history_file))
+
+    assert_equal 1, history.length
+
+    entry = history.first
+
+    assert File.exist?(entry["destination"])
+    refute File.exist?(entry["source"])
+    
+    remaining = [first, second].select do |path|
+      File.exist?(path)
+    end
+
+    assert_equal 1, remaining.length
+    assert_includes errors, "Simulated move failure"
   end
 end
