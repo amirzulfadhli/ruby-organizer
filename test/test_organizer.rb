@@ -15,11 +15,15 @@ class TestOrganizer < Minitest::Test
     FileUtils.remove_entry(@folder)
   end
 
-  def run_organizer(*args, fail_move: false, fail_moves: "2")
+  def run_organizer(*args, fail_move: false, fail_moves: "2", fail_history: false)
     command = [RbConfig.ruby]
 
     if fail_move
       command += ["-r", File.expand_path("support/fail_organizer_move.rb", __dir__)]
+    end
+
+    if fail_history
+      command += ["-r", File.expand_path("support/fail_history_write.rb", __dir__)]
     end
 
     command += [@script, @folder, *args]
@@ -974,5 +978,32 @@ class TestOrganizer < Minitest::Test
       assert File.exist?(entry["destination"])
       refute File.exist?(entry["source"])
     end
+  end
+
+  def test_combined_move_and_history_failure
+    files = ["one.pdf", "two.pdf", "three.pdf", "foyr.pdf"]
+
+    files.each do |file|
+      File.write(File.join(@folder, file), file)
+    end
+
+    output, errors, status = run_organizer(fail_move: true, fail_history: true)
+
+    assert_equal 1, status.exitstatus
+    assert_includes errors, "Simulated move failure"
+    assert_includes errors, "History save failed"
+
+    files.each do |file|
+      source = File.join(@folder, file)
+      destination = File.join(@folder, "Documents", file)
+
+      assert File.exist?(source)
+      assert_equal file, File.read(source)
+      refute File.exist?(destination)
+    end
+
+    history_file = File.join(@folder, ".ruby_history.json")
+
+    refute File.exist?(history_file)
   end
 end
