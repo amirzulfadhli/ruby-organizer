@@ -891,4 +891,52 @@ class TestOrganizer < Minitest::Test
     assert_equal 1, remaining.length
     assert_includes errors, "Simulated move failure"
   end
+
+  def test_continues_after_move_failure
+    files = ["report.pdf", "notes.pdf", "assignment.pdf"]
+
+    files.each do |file|
+      File.write(File.join(@folder, file), file)
+    end
+
+    output, errors, status = run_organizer(fail_move: true)
+
+    assert_equal 1, status.exitstatus
+    assert_includes errors, "Simulated move failure"
+
+    history_file = File.join(@folder, ".ruby_history.json")
+    history = JSON.parse(File.read(history_file))
+
+    assert_equal 2, history.length
+
+    remaining = files.select do |file|
+      File.exist?(File.join(@folder, file))
+    end
+
+    assert_equal 1, remaining.length
+
+    history.each do |entry|
+      assert File.exist?(entry["destination"])
+      refute File.exist?(entry["source"])
+    end
+
+    undo_script = File.expand_path("../undo.rb", __dir__)
+
+    undo_output, undo_errors, undo_status = Open3.capture3(
+      RbConfig.ruby, undo_script, @folder, "--apply"
+    )
+
+    assert undo_status.success?, undo_errors
+
+    files.each do |file|
+      source = File.join(@folder, file)
+      destination = File.join(@folder, "Documents", file)
+
+      assert File.exist?(source)
+      assert_equal file, File.read(source)
+      refute File.exist?(destination)
+    end
+
+    assert_empty JSON.parse(File.read(history_file))
+  end
 end
