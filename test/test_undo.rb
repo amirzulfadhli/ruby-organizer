@@ -15,7 +15,7 @@ class TestUndo < Minitest::Test
     FileUtils.remove_entry(@folder) if  @folder && Dir.exist?(@folder)
   end
 
-  def run_undo(apply: false, fail_move: false, fail_unlink: false)
+  def run_undo(apply: false, fail_move: false, fail_unlink: false, fail_history: false)
     args = [RbConfig.ruby]
 
     if fail_move
@@ -24,6 +24,10 @@ class TestUndo < Minitest::Test
 
     if fail_unlink
       args += ["-r", File.expand_path("support/fail_unlink.rb", __dir__)]
+    end
+
+    if fail_history
+      args += ["-r", File.expand_path("support/fail_history_write.rb", __dir__)]
     end
 
     args += [@script, @folder]
@@ -617,5 +621,39 @@ class TestUndo < Minitest::Test
     assert_equal "organized photo", File.read(photo_destination)
 
     assert_equal [photo_entry], read_history
+  end
+
+  def test_history_write_failure
+    source = File.join(@folder, "report.pdf")
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    FileUtils.mkdir_p(File.dirname(destination))
+    File.write(destination, "important data")
+
+    save_history([{
+      "source" => source,
+      "destination" => destination
+    }])
+
+    original_history = read_history
+
+    output, errors, status = run_undo(apply: true, fail_history: true)
+
+    assert_equal 1, status.exitstatus
+    assert_includes errors, "History update failed"
+    assert_includes output, "ROLLED BACK:"
+    assert_equal original_history, read_history
+
+    assert File.exist?(destination)
+    assert_equal "important data", File.read(destination)
+    refute File.exist?(source)
+
+    retry_output, retry_errors, retry_status = run_undo(apply: true)
+
+    assert retry_status.success?, retry_errors
+    assert_includes retry_output, "RESTORED:"
+    assert_equal "important data", File.read(source)
+    refute File.exist?(destination)
+    assert_empty read_history
   end
 end

@@ -58,6 +58,7 @@ unless valid_history
 end
 
 root = File.expand_path(folder)
+prefix = root + File::SEPARATOR
 seen = {}
 
 had_error = false
@@ -92,8 +93,6 @@ history.reverse_each do |entry|
 
   seen[source] = true
   seen[destination] = true
-
-  prefix = root + File::SEPARATOR
 
   unless source.start_with?(prefix) &&
         destination.start_with?(prefix)
@@ -209,7 +208,37 @@ if apply && !completed_entries.empty?
   rescue IOError, SystemCallError => e
     had_error = true
     warn "History update failed: #{e.message}"
-    warn "Files were restored, but history may contain outdated entries"
+
+    completed_entries.reverse_each do |entry|
+      source = File.expand_path(entry["source"])
+      destination = File.expand_path(entry["destination"])
+
+      begin
+        if File.exist?(destination) || File.symlink?(destination) ||
+            !File.file?(source) || File.symlink?(source)
+          warn "ROLLBACK SKIPPED: #{source}"
+          warn "MANUAL RECOVERY REQUIRED: Check #{source} and #{destination}"
+          next
+        end
+
+        unless File.realpath(source).start_with?(prefix) &&
+            File.realpath(File.dirname(destination)).start_with?(prefix)
+          warn "ROLLBACK SKIPPED: Unsafe path"
+          warn "MANUAL RECOVERY REQUIRED: Check #{source} and #{destination}"
+          next
+        end
+
+        File.link(source, destination)
+        File.unlink(source)
+
+        puts "ROLLED BACK: #{destination}"
+
+      rescue SystemCallError => rollback_error
+        warn "ROLLBACK FAILED: #{source}: #{rollback_error.message}"
+        warn "MANUAL RECOVERY REQUIRED: Check #{source} and #{destination}"
+      end
+    end
+
   ensure
     File.delete(temp_history) if File.exist?(temp_history)
   end
