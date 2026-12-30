@@ -282,6 +282,8 @@ class TestUndo < Minitest::Test
       "destination" => destination
     }])
 
+    original_history = read_history
+
     output, errors, status = run_undo(apply: true, fail_move: true)
 
     assert_equal 1, status.exitstatus
@@ -290,6 +292,9 @@ class TestUndo < Minitest::Test
     assert_includes errors, "Permission denied"
     assert File.exist?(destination)
     refute File.exist?(source)
+
+    assert_equal "important data", File.read(destination)
+    assert_equal original_history, read_history
   end
 
 
