@@ -15,7 +15,7 @@ class TestUndo < Minitest::Test
     FileUtils.remove_entry(@folder) if  @folder && Dir.exist?(@folder)
   end
 
-  def run_undo(apply: false, fail_move: false, fail_unlink: false, fail_history: false, fail_rollback: false, fail_collision: false)
+  def run_undo(apply: false, fail_move: false, fail_unlink: false, fail_history: false, fail_rollback: false, fail_collision: false, fail_cross_device: false)
     args = [RbConfig.ruby]
 
     if fail_move
@@ -36,6 +36,10 @@ class TestUndo < Minitest::Test
 
     if fail_collision
       args += ["-r", File.expand_path("support/fail_undo_with_collision.rb", __dir__)]
+    end
+
+    if fail_cross_device
+      args += ["-r", File.expand_path("support/fail_cross_device.rb", __dir__)]
     end
 
     args += [@script, @folder]
@@ -727,6 +731,32 @@ class TestUndo < Minitest::Test
 
     refute File.identical?(source, destination)
 
+    assert_equal original_history, read_history
+  end
+
+  def test_cross_device_failure_preserves_file
+    source = File.join(@folder, "report.pdf")
+    destination = File.join(@folder, "Documents", "report.pdf")
+
+    FileUtils.mkdir_p(File.dirname(destination))
+    File.write(destination, "important data")
+
+    save_history([{
+      "source" => source,
+      "destination" => destination
+    }])
+
+    original_history = read_history
+
+    output, errors, status = run_undo(apply: true, fail_cross_device: true)
+
+    assert_equal 1, status.exitstatus
+    assert_includes output, "FAILED: Could not restore"
+    assert_includes errors, "Simulated cross device link failure"
+
+    assert File.exist?(destination)
+    assert_equal "important data", File.read(destination)
+    refute File.exist?(source)
     assert_equal original_history, read_history
   end
 end
